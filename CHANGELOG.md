@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+Upgrading (incompatible, for installations without data worth keeping): attestations of user data are read only in version 2, with the content hash; stored ones of version 1 are still delivered and ignored by clients. The token refresh answers with `user_id` as well, which web clients from now on require.
+
 Upgrading: the migration `0005_manifest.sql` runs on start and rebuilds the `objects` table, which briefly needs about twice its size on disk; back up first. An older binary does not start with the migrated database. Web clients opened before the update stop syncing a vault once it has a manifest and their saves are refused with `422`; reloading the page fixes this.
 
 The migration `0006_roles.sql` adds the column `users.signing_public_key` and the table `vault_roles`; existing accounts keep working without a signing key until their client adds it. Web clients opened before the update cannot register (the signing key is required) or create vaults (the first roles statement is required), and once a vault has a roles chain their role changes and key rotations are refused with `422 roles_required`; reloading the page fixes this.
@@ -12,6 +14,8 @@ The migration `0007_freshness.sql` adds the tables `vault_freshness` and `user_f
 
 ### Security
 
+- `POST /v1/auth/refresh` names the account of the session (`user_id`). All tabs of a browser profile share one refresh cookie, which the latest sign-in overwrites; with the account in the answer a client never takes a token of another account and sends nothing prepared for its own account with it.
+- Attestations of user data carry the content hash of the user data at their `seq` (`"v":2`). Two copies with the same `seq` (concurrent writers, or a device kept on an old state) are no longer interchangeable for clients; version 1 is refused with `400`.
 - The excess of an open key rotation is counted from the staged objects and the objects they replace now, not from a figure kept at the upload. A batch that shrank or deleted an object after a copy of it was staged left that copy uncounted, so an owner could store several times the quota for as long as a rotation was open.
 - An invitation past `limits.invitation_ttl_days` can no longer be accepted (`404`), even before the cleanup job has deleted it.
 - A backup code is used up by its account and hash, not only by its row number. Replacing the codes while a login or recovery with an old code was being checked gave the freed row numbers to the new codes, so the old code still worked and used up one of the new ones.

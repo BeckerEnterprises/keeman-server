@@ -409,6 +409,7 @@ async fn the_feature_is_announced() {
         user_id: alice.user_id.clone(),
         time: "2026-10-27T08:42:00.000Z".into(),
         seq: 1,
+        hash: [3; 32],
     };
     let text = String::from_utf8(encode(&unknown))
         .unwrap()

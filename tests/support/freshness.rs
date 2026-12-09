@@ -32,6 +32,7 @@ pub fn user_data(account: &Account, seq: i64) -> Statement {
         user_id: account.user_id.clone(),
         time: TIME.to_string(),
         seq,
+        hash: rand32(),
     }
 }
 

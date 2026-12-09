@@ -379,6 +379,7 @@ fn freshness_of(wire: &Value) -> freshness::Statement {
             user_id: wire["user_id"].as_str().unwrap().into(),
             time: wire["time"].as_str().unwrap().into(),
             seq: wire["seq"].as_i64().unwrap(),
+            hash: key32(&wire["hash"]),
         },
         other => panic!("unknown type {other}"),
     }
@@ -447,11 +448,13 @@ fn freshness_vectors() {
                     None => assert_eq!(read, None, "{id}"),
                 }
             }
+            // The content hash of user data only clients compute.
+            "user_data_hash" => continue,
             other => panic!("{id}: unknown kind {other}"),
         }
         checked += 1;
     }
-    assert_eq!(checked, 36);
+    assert_eq!(checked, 40);
 }
 
 /// An answer statement in the field names of the API.

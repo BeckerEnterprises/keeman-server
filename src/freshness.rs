@@ -28,10 +28,12 @@ pub enum Statement {
         manifest: Option<Point>,
         roles: Option<Point>,
     },
+    /// Version 2: with the content hash of the user data at `seq`.
     UserData {
         user_id: String,
         time: String,
         seq: i64,
+        hash: [u8; 32],
     },
 }
 
@@ -61,14 +63,12 @@ fn time(value: &Value) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Reads statement bytes of either type. Every field must be valid and the
+/// Reads statement bytes of either type: vault statements of version 1,
+/// user data statements of version 2. Every field must be valid and the
 /// bytes must be exactly the canonical form, which rules out duplicate keys,
 /// other field orders, unknown fields, escapes and whitespace.
 pub fn parse(bytes: &[u8]) -> Option<Statement> {
     let value: Value = serde_json::from_slice(bytes).ok()?;
-    if value.get("v")?.as_i64()? != 1 {
-        return None;
-    }
     let statement = match value.get("type")?.as_str()? {
         "vault_freshness" => Statement::Vault {
             vault_id: uuid(value.get("vault_id")?)?,
@@ -82,6 +82,7 @@ pub fn parse(bytes: &[u8]) -> Option<Statement> {
             user_id: uuid(value.get("user_id")?)?,
             time: time(value.get("time")?)?,
             seq: count(value.get("seq")?)?,
+            hash: key32(value.get("hash")?)?,
         },
         _ => return None,
     };
@@ -112,8 +113,14 @@ pub fn encode(statement: &Statement) -> Vec<u8> {
             encode_point(*manifest),
             encode_point(*roles),
         ),
-        Statement::UserData { user_id, time, seq } => format!(
-            r#"{{"v":1,"type":"user_data_freshness","user_id":"{user_id}","time":"{time}","seq":{seq}}}"#
+        Statement::UserData {
+            user_id,
+            time,
+            seq,
+            hash,
+        } => format!(
+            r#"{{"v":2,"type":"user_data_freshness","user_id":"{user_id}","time":"{time}","seq":{seq},"hash":"{}"}}"#,
+            encode_base64url(hash)
         ),
     }
     .into_bytes()
@@ -153,8 +160,22 @@ mod tests {
             user_id: USER.into(),
             time: "2026-10-27T08:42:00.000Z".into(),
             seq: 9,
+            hash: [2; 32],
         };
-        assert_eq!(parse(&encode(&user_data)), Some(user_data));
+        assert_eq!(parse(&encode(&user_data)), Some(user_data.clone()));
+        let text = String::from_utf8(encode(&user_data)).unwrap();
+        assert!(text.starts_with(r#"{"v":2,"type":"user_data_freshness","#));
+        // Version 1 without the content hash is no longer read, nor a
+        // version 2 vault statement.
+        let old = text
+            .replace(r#""v":2"#, r#""v":1"#)
+            .replace(&format!(r#","hash":"{}""#, encode_base64url(&[2; 32])), "");
+        assert!(parse(old.as_bytes()).is_none());
+        assert!(parse(text.replace(r#""v":2"#, r#""v":1"#).as_bytes()).is_none());
+        let vault_v2 = String::from_utf8(encode(&vault()))
+            .unwrap()
+            .replace(r#""v":1"#, r#""v":2"#);
+        assert!(parse(vault_v2.as_bytes()).is_none());
         let text = String::from_utf8(encode(&vault())).unwrap();
         assert!(text.contains(r#""manifest":[57,"AQEB"#));
         assert!(text.ends_with(r#""roles":null}"#));
