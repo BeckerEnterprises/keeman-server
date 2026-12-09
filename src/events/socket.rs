@@ -92,7 +92,7 @@ struct AuthMessage {
 }
 
 /// How a connection ends.
-enum End {
+pub(crate) enum End {
     /// Send a close frame with this code.
     Close(u16),
     /// `session_revoked`, then `4401`.
@@ -102,16 +102,16 @@ enum End {
 }
 
 async fn run(app: Arc<App>, mut socket: WebSocket) {
-    let end = match authenticate(&app, &mut socket).await {
+    let end = match authenticate(&app, &mut socket, close::UNSUPPORTED).await {
         Ok(session) => attach(&app, &mut socket, &session).await,
         Err(end) => end,
     };
     match end {
-        End::Close(code) => send_close(&app, &mut socket, code).await,
+        End::Close(code) => send_close(&app, &mut socket, code, "").await,
         End::Revoked => {
             let revoked = Message::Text(Utf8Bytes::from_static(r#"{"type":"session_revoked"}"#));
             if send(&app, &mut socket, revoked).await {
-                send_close(&app, &mut socket, close::UNAUTHORIZED).await;
+                send_close(&app, &mut socket, close::UNAUTHORIZED, "").await;
             }
         }
         End::Gone => {}
@@ -120,24 +120,29 @@ async fn run(app: Arc<App>, mut socket: WebSocket) {
 
 /// Sends one frame within the time limit; `false` if that failed. A peer
 /// that stops reading must not hold the task and its connection slot.
-async fn send(app: &App, socket: &mut WebSocket, message: Message) -> bool {
+pub(crate) async fn send(app: &App, socket: &mut WebSocket, message: Message) -> bool {
     matches!(
         timeout(app.event_timings.send_timeout, socket.send(message)).await,
         Ok(Ok(()))
     )
 }
 
-async fn send_close(app: &App, socket: &mut WebSocket, code: u16) {
+pub(crate) async fn send_close(app: &App, socket: &mut WebSocket, code: u16, reason: &'static str) {
     let frame = CloseFrame {
         code,
-        reason: Utf8Bytes::default(),
+        reason: Utf8Bytes::from_static(reason),
     };
     // The peer may already be gone; there is nothing left to do then.
     send(app, socket, Message::Close(Some(frame))).await;
 }
 
-/// The first message must be `auth` with a valid access token.
-async fn authenticate(app: &App, socket: &mut WebSocket) -> Result<AuthSession, End> {
+/// The first message must be `auth` with a valid access token; a binary
+/// message closes with `binary`.
+pub(crate) async fn authenticate(
+    app: &App,
+    socket: &mut WebSocket,
+    binary: u16,
+) -> Result<AuthSession, End> {
     let deadline = Instant::now() + app.event_timings.auth_timeout;
     loop {
         let message = match timeout_at(deadline, socket.recv()).await {
@@ -163,7 +168,7 @@ async fn authenticate(app: &App, socket: &mut WebSocket) -> Result<AuthSession, 
                     Err(_) => Err(End::Close(close::INTERNAL)),
                 };
             }
-            Message::Binary(_) => return Err(End::Close(close::UNSUPPORTED)),
+            Message::Binary(_) => return Err(End::Close(binary)),
             Message::Ping(_) | Message::Pong(_) => {}
             Message::Close(_) => return Err(End::Gone),
         }
@@ -191,7 +196,7 @@ async fn attach(app: &App, socket: &mut WebSocket, session: &AuthSession) -> End
     end
 }
 
-async fn still_valid(app: &App, session_id: &str) -> Result<bool, sqlx::Error> {
+pub(crate) async fn still_valid(app: &App, session_id: &str) -> Result<bool, sqlx::Error> {
     let ids = serde_json::json!([session_id]).to_string();
     let now = format_timestamp(app.now());
     Ok(!db::sessions::valid_ids(&app.db.read, &ids, &now)

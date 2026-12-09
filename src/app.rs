@@ -39,6 +39,7 @@ use crate::events::socket::{self, Timings};
 use crate::favicon::Favicons;
 use crate::inflight::{AttachmentLocks, LargeBodies};
 use crate::ratelimit::{Bucket, Quota, RateLimiter};
+use crate::ssh::SshRelay;
 use crate::storage::attachments::Storage;
 
 pub struct App {
@@ -62,6 +63,8 @@ pub struct App {
     pub webauthn: Webauthn,
     /// `None` while `features.favicon` is off.
     pub favicon: Option<Favicons>,
+    /// `None` while `features.ssh_relay` is off.
+    pub ssh: Option<SshRelay>,
 }
 
 impl App {
@@ -98,6 +101,23 @@ impl App {
         event_timings: Timings,
         favicon: Option<Favicons>,
     ) -> Result<Arc<App>, String> {
+        let ssh = match config.features.ssh_relay {
+            true => Some(SshRelay::new(&config)?),
+            false => None,
+        };
+        Self::with_relay(config, secret, db, clock, event_timings, favicon, ssh)
+    }
+
+    /// Like [`App::with_parts`] with another SSH relay (tests).
+    pub fn with_relay(
+        config: Config,
+        secret: &ServerSecret,
+        db: Db,
+        clock: SharedClock,
+        event_timings: Timings,
+        favicon: Option<Favicons>,
+        ssh: Option<SshRelay>,
+    ) -> Result<Arc<App>, String> {
         let trusted_proxies = config.trusted_proxies().map_err(|e| e.0)?;
         let client_ip_header = HeaderName::from_bytes(config.server.client_ip_header.as_bytes())
             .map_err(|e| e.to_string())?;
@@ -126,6 +146,7 @@ impl App {
             storage,
             webauthn,
             favicon,
+            ssh,
         }))
     }
 
@@ -328,8 +349,10 @@ pub fn router(app: Arc<App>) -> Router {
             StatusCode::REQUEST_TIMEOUT,
             LONG_TIMEOUT,
         ));
-    // The upgrade answers at once; an open connection has no request timeout.
-    let events = Router::new().route("/v1/events", get(socket::connect));
+    // The upgrades answer at once; an open connection has no request timeout.
+    let events = Router::new()
+        .route("/v1/events", get(socket::connect))
+        .route("/v1/ssh", get(crate::ssh::socket::connect));
     let routes = standard
         .merge(long)
         .merge(events)

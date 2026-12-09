@@ -30,6 +30,7 @@ pub async fn config(State(app): State<Arc<App>>, _: NoQuery) -> Json<Value> {
             "roles": true,
             "freshness": true,
             "confirmation": true,
+            "ssh_relay": c.features.ssh_relay,
         },
         "limits": { "attachment_max_bytes": c.limits.attachment_max_bytes, "batch_max_ops": BATCH_MAX_OPS },
     }))

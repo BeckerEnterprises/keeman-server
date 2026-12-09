@@ -152,6 +152,10 @@ pub struct LimitsSection {
     pub idempotency_bytes_per_account: u64,
     /// Active sessions per account; a new one revokes the least recently used.
     pub sessions_per_account: u32,
+    /// Open connections of one account through the SSH relay.
+    pub ssh_connections_per_account: u32,
+    /// An SSH relay connection without bytes in either direction ends after this.
+    pub ssh_idle_minutes: u32,
 }
 
 impl Default for LimitsSection {
@@ -166,6 +170,8 @@ impl Default for LimitsSection {
             idempotency_entries_per_account: 1000,
             idempotency_bytes_per_account: 8_388_608,
             sessions_per_account: 100,
+            ssh_connections_per_account: 10,
+            ssh_idle_minutes: 30,
         }
     }
 }
@@ -174,11 +180,19 @@ impl Default for LimitsSection {
 #[serde(deny_unknown_fields, default)]
 pub struct FeaturesSection {
     pub favicon: bool,
+    /// The SSH relay; off unless the operator trusts every account.
+    pub ssh_relay: bool,
+    /// Networks the SSH relay never connects to, on top of the fixed list.
+    pub ssh_relay_deny: Vec<String>,
 }
 
 impl Default for FeaturesSection {
     fn default() -> Self {
-        Self { favicon: true }
+        Self {
+            favicon: true,
+            ssh_relay: false,
+            ssh_relay_deny: Vec::new(),
+        }
     }
 }
 
@@ -195,6 +209,11 @@ pub struct RateLimitsSection {
     pub register_per_ip_per_hour: u32,
     pub refresh_per_ip_per_min: u32,
     pub events_per_ip_per_min: u32,
+    /// WebSocket upgrades of the SSH relay.
+    pub ssh_per_ip_per_min: u32,
+    /// Targets an account asks the SSH relay for; not counted against the
+    /// session and account limits.
+    pub ssh_connect_per_account_per_min: u32,
     pub session_per_min: u32,
     /// All sessions of an account together; the same exceptions as
     /// `session_per_min`.
@@ -226,6 +245,8 @@ impl Default for RateLimitsSection {
             register_per_ip_per_hour: 5,
             refresh_per_ip_per_min: 60,
             events_per_ip_per_min: 60,
+            ssh_per_ip_per_min: 60,
+            ssh_connect_per_account_per_min: 10,
             session_per_min: 600,
             account_per_min: 1200,
             lookup_per_account_per_hour: 30,
@@ -359,6 +380,8 @@ impl Config {
             r.register_per_ip_per_hour,
             r.refresh_per_ip_per_min,
             r.events_per_ip_per_min,
+            r.ssh_per_ip_per_min,
+            r.ssh_connect_per_account_per_min,
             r.session_per_min,
             r.account_per_min,
             r.lookup_per_account_per_hour,
@@ -391,6 +414,12 @@ impl Config {
         if self.limits.sessions_per_account == 0 {
             return err("limits.sessions_per_account must be positive");
         }
+        if self.limits.ssh_connections_per_account == 0 || self.limits.ssh_idle_minutes == 0 {
+            return err(
+                "limits.ssh_connections_per_account and limits.ssh_idle_minutes must be positive",
+            );
+        }
+        self.ssh_relay_deny()?;
         if self.logging.security_log_per_account_per_day == 0
             || self.logging.security_log_anonymous_per_day == 0
         {
@@ -408,6 +437,20 @@ impl Config {
                     .parse::<IpNet>()
                     .or_else(|_| entry.parse::<IpAddr>().map(IpNet::from))
                     .or_else(|_| err(format!("server.trusted_proxies: {entry} is not a network")))
+            })
+            .collect()
+    }
+
+    /// The networks of `features.ssh_relay_deny`; a bare address is a host.
+    pub fn ssh_relay_deny(&self) -> Result<Vec<IpNet>, ConfigError> {
+        self.features
+            .ssh_relay_deny
+            .iter()
+            .map(|entry| {
+                entry
+                    .parse::<IpNet>()
+                    .or_else(|_| entry.parse::<IpAddr>().map(IpNet::from))
+                    .or_else(|_| err(format!("features.ssh_relay_deny: {entry} is not a network")))
             })
             .collect()
     }
@@ -654,6 +697,53 @@ mod tests {
             "https://a.org?x",
         ] {
             assert!(parse_origin(bad).is_none(), "{bad}");
+        }
+    }
+
+    fn minimal(extra: &str) -> Result<(), ConfigError> {
+        let text = format!(
+            "[server]\npublic_api_url = \"https://api.example.org\"\n\
+             allowed_origins = [\"https://app.example.org\"]\n\
+             [storage]\ndata_dir = \"/nonexistent\"\n\
+             [webauthn]\nrp_id = \"app.example.org\"\n\
+             rp_origins = [\"https://app.example.org\"]\n{extra}"
+        );
+        let config: Config = toml::from_str(&text).map_err(|e| ConfigError(e.to_string()))?;
+        config.validate()
+    }
+
+    #[test]
+    fn ssh_relay_settings() {
+        let config: Config = toml::from_str(
+            "[server]\npublic_api_url = \"https://api.example.org\"\n\
+             allowed_origins = [\"https://app.example.org\"]\n\
+             [storage]\ndata_dir = \"/x\"\n\
+             [webauthn]\nrp_id = \"app.example.org\"\n\
+             rp_origins = [\"https://app.example.org\"]\n",
+        )
+        .unwrap();
+        assert!(!config.features.ssh_relay);
+        assert!(config.features.ssh_relay_deny.is_empty());
+        assert_eq!(config.limits.ssh_connections_per_account, 10);
+        assert_eq!(config.limits.ssh_idle_minutes, 30);
+        assert_eq!(config.rate_limits.ssh_per_ip_per_min, 60);
+        assert_eq!(config.rate_limits.ssh_connect_per_account_per_min, 10);
+        assert!(
+            minimal(
+                "[features]\nssh_relay = true\nssh_relay_deny = [\"10.0.0.0/8\", \"2001:db8::1\"]\n"
+            )
+            .is_ok()
+        );
+        for bad in [
+            "[features]\nssh_relay_deny = [\"10.0.0.0/33\"]\n",
+            "[features]\nssh_relay_deny = [\"example.org\"]\n",
+            "[limits]\nssh_connections_per_account = 0\n",
+            "[limits]\nssh_idle_minutes = 0\n",
+            "[rate_limits]\nssh_per_ip_per_min = 0\n",
+            "[rate_limits]\nssh_connect_per_account_per_min = 0\n",
+            "[features]\nssh_relay_allow = [\"10.0.0.0/8\"]\n",
+        ] {
+            assert!(minimal(bad).is_err(), "{bad}");
         }
     }
 

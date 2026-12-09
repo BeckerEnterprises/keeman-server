@@ -26,5 +26,6 @@ pub mod manifest_ids;
 pub mod quota;
 pub mod ratelimit;
 pub mod roles;
+pub mod ssh;
 pub mod storage;
 pub mod types;

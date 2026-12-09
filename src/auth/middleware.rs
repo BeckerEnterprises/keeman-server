@@ -60,7 +60,7 @@ async fn prepare(app: &App, request: &mut Request) -> ApiResult<()> {
     let path = request.uri().path().to_string();
     // HEAD is GET without a body, a common monitoring probe.
     let exempt = matches!(*request.method(), Method::GET | Method::HEAD)
-        && matches!(path.as_str(), "/v1/health" | "/v1/events");
+        && matches!(path.as_str(), "/v1/health" | "/v1/events" | "/v1/ssh");
     if !exempt && client_id(request.headers()).is_none() {
         return Err(ApiError::parameter(
             "X-Keeman-Client",

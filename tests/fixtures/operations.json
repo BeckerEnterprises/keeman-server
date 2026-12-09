@@ -330,6 +330,11 @@
     "access": "public"
   },
   {
+    "method": "GET",
+    "path": "/v1/ssh",
+    "access": "public"
+  },
+  {
     "method": "POST",
     "path": "/v1/favicon",
     "access": "token"

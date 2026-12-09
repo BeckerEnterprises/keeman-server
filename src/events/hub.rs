@@ -1,5 +1,6 @@
 //! Process-local hub of WebSocket connections. Handlers
-//! publish after their commit; revocations close the affected connections.
+//! publish after their commit; revocations close the affected connections,
+//! those of the SSH relay included.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -61,14 +62,27 @@ impl CloseSignal {
 struct Connection {
     id: u64,
     session_id: String,
-    queue: mpsc::Sender<String>,
+    /// `None` for an SSH relay connection, which gets no events.
+    queue: Option<mpsc::Sender<String>>,
     close: Arc<CloseSignal>,
+}
+
+impl Connection {
+    fn relay(&self) -> bool {
+        self.queue.is_none()
+    }
 }
 
 /// A registered connection: its messages and its close signal.
 pub struct Registration {
     pub id: u64,
     pub messages: mpsc::Receiver<String>,
+    pub close: Arc<CloseSignal>,
+}
+
+/// A registered SSH relay connection: only its close signal.
+pub struct RelayRegistration {
+    pub id: u64,
     pub close: Arc<CloseSignal>,
 }
 
@@ -85,11 +99,12 @@ impl Hub {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// Adds a connection; `None` if the account already has [`MAX_PER_USER`].
+    /// Adds an event connection; `None` if the account already has
+    /// [`MAX_PER_USER`].
     pub fn register(&self, user_id: &str, session_id: &str) -> Option<Registration> {
         let mut by_user = self.lock();
         let connections = by_user.entry(user_id.to_string()).or_default();
-        if connections.len() >= MAX_PER_USER {
+        if connections.iter().filter(|c| !c.relay()).count() >= MAX_PER_USER {
             return None;
         }
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
@@ -98,7 +113,7 @@ impl Hub {
         connections.push(Connection {
             id,
             session_id: session_id.to_string(),
-            queue,
+            queue: Some(queue),
             close: close.clone(),
         });
         Some(Registration {
@@ -106,6 +121,32 @@ impl Hub {
             messages,
             close,
         })
+    }
+
+    /// Adds an SSH relay connection; `None` if the account already has `limit`.
+    pub fn register_relay(
+        &self,
+        user_id: &str,
+        session_id: &str,
+        limit: usize,
+    ) -> Option<RelayRegistration> {
+        let mut by_user = self.lock();
+        let connections = by_user.entry(user_id.to_string()).or_default();
+        if connections.iter().filter(|c| c.relay()).count() >= limit {
+            if connections.is_empty() {
+                by_user.remove(user_id);
+            }
+            return None;
+        }
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let close = Arc::new(CloseSignal::default());
+        connections.push(Connection {
+            id,
+            session_id: session_id.to_string(),
+            queue: None,
+            close: close.clone(),
+        });
+        Some(RelayRegistration { id, close })
     }
 
     pub fn unregister(&self, user_id: &str, id: u64) {
@@ -124,7 +165,10 @@ impl Hub {
         let by_user = self.lock();
         for user_id in user_ids {
             for connection in by_user.get(user_id).into_iter().flatten() {
-                if connection.queue.try_send(text.clone()).is_err() {
+                let Some(queue) = &connection.queue else {
+                    continue;
+                };
+                if queue.try_send(text.clone()).is_err() {
                     connection.close.trigger(CloseReason::QueueFull);
                 }
             }
@@ -163,8 +207,18 @@ impl Hub {
         ids
     }
 
+    /// Event connections of an account.
     pub fn connections(&self, user_id: &str) -> usize {
-        self.lock().get(user_id).map_or(0, Vec::len)
+        self.lock()
+            .get(user_id)
+            .map_or(0, |c| c.iter().filter(|c| !c.relay()).count())
+    }
+
+    /// SSH relay connections of an account.
+    pub fn relays(&self, user_id: &str) -> usize {
+        self.lock()
+            .get(user_id)
+            .map_or(0, |c| c.iter().filter(|c| c.relay()).count())
     }
 
     /// Closes every connection with `1001`.
@@ -213,5 +267,33 @@ mod tests {
         assert_eq!(registrations[1].close.wait().await, CloseReason::Revoked);
         hub.unregister("alice", registrations[0].id);
         assert_eq!(hub.connections("alice"), MAX_PER_USER - 1);
+    }
+
+    #[tokio::test]
+    async fn relay_connections_have_their_own_limit_and_close_like_the_others() {
+        let hub = Hub::default();
+        let events: Vec<Registration> = (0..MAX_PER_USER)
+            .map(|_| hub.register("alice", "s1").unwrap())
+            .collect();
+        let first = hub.register_relay("alice", "s1", 2).unwrap();
+        let second = hub.register_relay("alice", "s2", 2).unwrap();
+        assert!(hub.register_relay("alice", "s1", 2).is_none());
+        assert!(hub.register_relay("bob", "s3", 0).is_none());
+        assert_eq!(hub.relays("alice"), 2);
+        assert_eq!(hub.connections("alice"), MAX_PER_USER);
+        assert_eq!(hub.relays("bob"), 0);
+        // Events never go to a relay connection.
+        hub.publish(["alice"], &json!({ "type": "vaults_changed" }));
+        assert!(hub.sessions().contains(&"s2".to_string()));
+        hub.revoke_sessions(&["s2".to_string()]);
+        assert_eq!(second.close.wait().await, CloseReason::Revoked);
+        hub.revoke_user("alice");
+        assert_eq!(first.close.wait().await, CloseReason::Revoked);
+        assert_eq!(events[0].close.wait().await, CloseReason::Revoked);
+        hub.unregister("alice", first.id);
+        assert_eq!(hub.relays("alice"), 1);
+        let third = hub.register_relay("carol", "s4", 1).unwrap();
+        hub.shutdown();
+        assert_eq!(third.close.wait().await, CloseReason::Shutdown);
     }
 }

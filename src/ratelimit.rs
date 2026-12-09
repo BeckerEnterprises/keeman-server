@@ -19,6 +19,10 @@ pub enum Bucket {
     Register,
     Refresh,
     Events,
+    /// WebSocket upgrades of the SSH relay per IP.
+    Ssh,
+    /// Targets asked of the SSH relay per account.
+    SshConnect,
     Session,
     /// All sessions of an account together.
     Account,

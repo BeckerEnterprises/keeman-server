@@ -72,9 +72,16 @@ invitation_ttl_days = 30                  # pending invitations are deleted afte
 idempotency_entries_per_account = 1000    # stored idempotency answers; the oldest give way
 idempotency_bytes_per_account = 8388608
 sessions_per_account = 100                # a new session revokes the least recently used
+ssh_connections_per_account = 10          # open SSH relay connections of one account
+ssh_idle_minutes = 30                     # an SSH relay connection without data ends after this
 
 [features]
 favicon = true
+# SSH relay for the terminal in the web client. The server becomes an SSH
+# client with its own IP address for every account: turn it on only when
+# every account is trusted.
+ssh_relay = false
+ssh_relay_deny = []                       # networks the relay never connects to (CIDR), e.g. the provider's
 
 [rate_limits]
 prelogin_per_ip_per_min = 20
@@ -85,6 +92,8 @@ lockout_minutes = 15
 register_per_ip_per_hour = 5
 refresh_per_ip_per_min = 60
 events_per_ip_per_min = 60
+ssh_per_ip_per_min = 60                # WebSocket upgrades of the SSH relay
+ssh_connect_per_account_per_min = 10   # SSH relay targets, not counted against the session and account limits
 session_per_min = 600
 account_per_min = 1200                 # all sessions of an account together
 lookup_per_account_per_hour = 30       # users/lookup, not counted against the session and account limits

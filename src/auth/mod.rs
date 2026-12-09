@@ -34,6 +34,7 @@ pub const PUBLIC_PATHS: &[&str] = &[
     "/v1/time",
     "/v1/health",
     "/v1/events",
+    "/v1/ssh",
     "/v1/auth/prelogin",
     "/v1/auth/register",
     "/v1/auth/login",

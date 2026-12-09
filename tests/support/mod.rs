@@ -22,6 +22,7 @@ use keeman_server::crypto::{ServerSecret, random_bytes};
 use keeman_server::db::{Db, Tx};
 use keeman_server::events::socket::Timings;
 use keeman_server::favicon::Favicons;
+use keeman_server::ssh::SshRelay;
 use keeman_server::types::encode_base64url;
 use ring::signature::{Ed25519KeyPair, KeyPair};
 use serde_json::{Value, json};
@@ -99,6 +100,21 @@ impl TestApp {
         timings: Timings,
         favicon: Option<Favicons>,
     ) -> Self {
+        let ssh = config
+            .features
+            .ssh_relay
+            .then(|| SshRelay::new(&config).unwrap());
+        Self::with_relay(config, dir, timings, favicon, ssh).await
+    }
+
+    /// With another SSH relay (`None`: none at all).
+    pub async fn with_relay(
+        config: Config,
+        dir: TempDir,
+        timings: Timings,
+        favicon: Option<Favicons>,
+        ssh: Option<SshRelay>,
+    ) -> Self {
         // Errors (never secrets) show up in the output of failing tests.
         let _ = tracing_subscriber::fmt()
             .with_test_writer()
@@ -107,13 +123,14 @@ impl TestApp {
         let db = Db::open(&config.database_path()).await.unwrap();
         db.migrate().await.unwrap();
         let clock = Arc::new(MockClock::new(START));
-        let app = App::with_parts(
+        let app = App::with_relay(
             config,
             &ServerSecret::from_bytes(SECRET),
             db,
             clock.clone(),
             timings,
             favicon,
+            ssh,
         )
         .unwrap();
         let router = router(app.clone());
