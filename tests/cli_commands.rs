@@ -505,6 +505,16 @@ async fn user_commands() {
     )
     .await;
     let alice = t.register("alice@example.com").await;
+    // The app runs on the test clock, the CLI on the real one. A session
+    // that has expired in real time is nothing to revoke, so keep Alice's
+    // valid in real time too (it ran out on 2026-11-22 otherwise).
+    let valid_until = keeman_server::clock::format_timestamp(
+        time::OffsetDateTime::now_utc() + time::Duration::days(1),
+    );
+    t.sql(&format!(
+        "UPDATE sessions SET refresh_expires_at = '{valid_until}'"
+    ))
+    .await;
 
     let list = stdout(&run(dir.path(), &["user", "list"]));
     assert!(
