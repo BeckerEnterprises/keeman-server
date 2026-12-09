@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT role, state, key_version, pending_key_version FROM memberships\n         WHERE vault_id = ? AND user_id = ?",
+  "query": "SELECT role, state, key_version, pending_key_version, created_at FROM memberships\n         WHERE vault_id = ? AND user_id = ?",
   "describe": {
     "columns": [
       {
@@ -46,6 +46,17 @@
             "name": "pending_key_version"
           }
         }
+      },
+      {
+        "name": "created_at",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "memberships",
+            "name": "created_at"
+          }
+        }
       }
     ],
     "parameters": {
@@ -55,8 +66,9 @@
       false,
       false,
       false,
-      true
+      true,
+      false
     ]
   },
-  "hash": "fe3d51f6abdde5c9b82e208ace26b33fe7b4f7800281913f1f3a5295e027002e"
+  "hash": "4ef59d281e280bfb91f259c4bd80f59e8c50085c700a111a61184b065a8313e4"
 }

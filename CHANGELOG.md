@@ -13,6 +13,7 @@ The migration `0007_freshness.sql` adds the tables `vault_freshness` and `user_f
 ### Security
 
 - The excess of an open key rotation is counted from the staged objects and the objects they replace now, not from a figure kept at the upload. A batch that shrank or deleted an object after a copy of it was staged left that copy uncounted, so an owner could store several times the quota for as long as a rotation was open.
+- An invitation past `limits.invitation_ttl_days` can no longer be accepted (`404`), even before the cleanup job has deleted it.
 - A backup code is used up by its account and hash, not only by its row number. Replacing the codes while a login or recovery with an old code was being checked gave the freed row numbers to the new codes, so the old code still worked and used up one of the new ones.
 - A TOTP code counts only while the secret it was checked against is still stored. Replacing TOTP while a login or recovery was being checked let a code of the old secret through.
 - Completing a second factor uses up the challenge only while it has not expired; it could expire while the factor was being checked.

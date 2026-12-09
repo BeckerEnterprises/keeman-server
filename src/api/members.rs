@@ -9,6 +9,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use time::Duration;
 
 use super::roles::{self, After, SignedRoles};
 use super::vaults::{Need, path_uuid, require, vault_id};
@@ -164,7 +165,8 @@ pub async fn invite(
     Ok(StatusCode::CREATED)
 }
 
-/// The own pending invitation, else `404`; its version, else `409`.
+/// The own pending invitation that has not expired, else `404`; its
+/// version, else `409`.
 pub async fn accept(
     State(app): State<Arc<App>>,
     session: AuthSession,
@@ -176,10 +178,14 @@ pub async fn accept(
     let vault_id = vault_id(&path)?;
     let user_id = session.user_id.as_str();
     let now = format_timestamp(app.now());
+    // Expired is what the cleanup job deletes: created at or before this.
+    let expired = format_timestamp(
+        app.now() - Duration::days(i64::from(app.config.limits.invitation_ttl_days)),
+    );
     let mut tx = app.db.begin().await?;
     let membership = db::vaults::membership_full(&mut tx, vault_id, user_id)
         .await?
-        .filter(|m| m.state == "pending")
+        .filter(|m| m.state == "pending" && m.created_at > expired)
         .ok_or_else(|| ApiError::new(ErrorCode::NotFound))?;
     if body.key_version.0 != membership.key_version {
         let current = current_key_version(&mut tx, vault_id).await?;

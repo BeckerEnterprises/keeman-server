@@ -173,6 +173,43 @@ async fn accepting_activates_the_membership() {
 }
 
 #[tokio::test]
+async fn an_expired_invitation_cannot_be_accepted_before_the_cleanup() {
+    let t = TestApp::with_config("[limits]\ninvitation_ttl_days = 1\n").await;
+    let alice = t.register("alice@example.com").await;
+    let bob = t.register("bob@example.com").await;
+    let carol = t.register("carol@example.com").await;
+    let old = t.create_vault(&alice).await;
+    t.invite_member(&alice, &old, &bob).await;
+    t.advance(time::Duration::hours(12));
+    let alice = t.login(&alice).await;
+    let young = t.create_vault(&alice).await;
+    t.invite_member(&alice, &young, &carol).await;
+    // Past the time to live of the first invitation, not of the second;
+    // the cleanup job has not run.
+    t.advance(time::Duration::hours(12) + time::Duration::seconds(1));
+    let bob = t.login(&bob).await;
+    let carol = t.login(&carol).await;
+
+    // Even with a wrong key version, expired comes first.
+    assert_eq!(t.accept_invitation(&bob, &old, 2).await.code(), "not_found");
+    assert_eq!(t.accept_invitation(&bob, &old, 1).await.code(), "not_found");
+    assert_eq!(
+        t.count(&format!(
+            "SELECT COUNT(*) FROM memberships WHERE vault_id = '{old}' AND state = 'pending'"
+        ))
+        .await,
+        1
+    );
+    let accepted = t.accept_invitation(&carol, &young, 1).await;
+    assert_eq!(
+        accepted.status,
+        StatusCode::NO_CONTENT,
+        "{}",
+        accepted.text()
+    );
+}
+
+#[tokio::test]
 async fn declining_removes_the_invitation() {
     let t = TestApp::new().await;
     let alice = t.register("alice@example.com").await;

@@ -246,6 +246,7 @@ pub struct MembershipFull {
     pub state: String,
     pub key_version: i64,
     pub pending_key_version: Option<i64>,
+    pub created_at: String,
 }
 
 pub async fn membership_full(
@@ -255,7 +256,7 @@ pub async fn membership_full(
 ) -> Result<Option<MembershipFull>, sqlx::Error> {
     sqlx::query_as!(
         MembershipFull,
-        "SELECT role, state, key_version, pending_key_version FROM memberships
+        "SELECT role, state, key_version, pending_key_version, created_at FROM memberships
          WHERE vault_id = ? AND user_id = ?",
         vault_id,
         user_id
