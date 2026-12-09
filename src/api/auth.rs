@@ -350,6 +350,9 @@ pub struct RefreshBody {
 
 #[derive(Serialize)]
 struct TokenRefresh<'a> {
+    /// The account of the session, so a client never takes a token of
+    /// another account signed in meanwhile in the same browser.
+    user_id: &'a str,
     access_token: &'a str,
     access_expires_in: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -454,6 +457,7 @@ pub async fn refresh(
 
     let web = client_type == ClientType::Web;
     let body = TokenRefresh {
+        user_id: &row.user_id,
         access_token: &access_token,
         access_expires_in: app.access_ttl().whole_seconds(),
         refresh_token: (!web).then_some(refresh_token.as_str()),

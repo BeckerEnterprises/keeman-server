@@ -755,6 +755,9 @@ async fn native_refresh_rotates_and_slides() {
     assert_eq!(response.status, StatusCode::OK);
     let body = response.json();
     assert_eq!(body["access_expires_in"], 900);
+    // The account of the session, so that a client never takes a token of
+    // another account.
+    assert_eq!(body["user_id"], json!(alice.user_id));
     let next = body["refresh_token"].as_str().unwrap().to_string();
     assert_ne!(next, alice.refresh_token);
     assert!(response.set_cookies().is_empty());
