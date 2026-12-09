@@ -362,9 +362,6 @@ async fn upload_in(
         )
         .await?;
     }
-    if delta != 0 {
-        db::rotations::add_excess(conn, rotation_id, delta).await?;
-    }
     Ok(((), StatusCode::NO_CONTENT, Value::Null))
 }
 

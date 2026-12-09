@@ -23,7 +23,10 @@ pub async fn account(conn: &mut Conn, vault_id: &str) -> Result<Option<String>, 
 
 /// Bytes used by the vaults that count against this account: objects and
 /// tombstones (decoded size), attachments (encrypted, uploading or
-/// complete) and the excess of rotations that are still open.
+/// complete) and the excess of rotations that are still open. The excess is
+/// taken from the current rows, each staged object against the object it
+/// replaces now: a batch may shrink or delete that object after the upload,
+/// and a figure kept from the upload would then count too little.
 pub async fn usage(conn: &mut Conn, account: &str, now: &str) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar!(
         r#"WITH charged(vault_id) AS (
@@ -41,7 +44,10 @@ pub async fn usage(conn: &mut Conn, account: &str, now: &str) -> Result<i64, sql
               WHERE a.vault_id IN (SELECT vault_id FROM charged))
            + (SELECT COALESCE(SUM(o.size), 0) FROM objects o
               WHERE o.vault_id IN (SELECT vault_id FROM charged))
-           + (SELECT COALESCE(SUM(r.staged_excess), 0) FROM rotations r
+           + (SELECT COALESCE(SUM(MAX(0, length(s.data) - COALESCE(o.size, 0))), 0)
+              FROM rotations r
+              JOIN rotation_objects s ON s.rotation_id = r.id
+              LEFT JOIN objects o ON o.vault_id = r.vault_id AND o.id = s.id
               WHERE r.vault_id IN (SELECT vault_id FROM charged) AND r.expires_at > ?)
            AS "bytes!: i64""#,
         account,

@@ -107,18 +107,6 @@ pub async fn staged_lengths(
     Ok(rows.into_iter().map(|r| (r.id, r.len)).collect())
 }
 
-/// Changes the excess of staged objects over the objects they replace.
-pub async fn add_excess(conn: &mut Conn, rotation_id: &str, delta: i64) -> Result<(), sqlx::Error> {
-    sqlx::query!(
-        "UPDATE rotations SET staged_excess = MAX(0, staged_excess + ?) WHERE id = ?",
-        delta,
-        rotation_id
-    )
-    .execute(&mut *conn)
-    .await?;
-    Ok(())
-}
-
 /// Live objects that are neither dropped (`dropped`, a JSON array of IDs)
 /// nor uploaded with their type.
 pub async fn missing_count(

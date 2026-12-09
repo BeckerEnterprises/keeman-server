@@ -709,6 +709,56 @@ async fn staged_objects_count_only_their_excess() {
 }
 
 #[tokio::test]
+async fn staged_objects_count_against_the_object_they_replace_now() {
+    // The vault's three objects take 900 bytes.
+    let t = TestApp::with_config("[limits]\nuser_quota_bytes = 3000\n").await;
+    let alice = t.register("alice@example.com").await;
+    let vault_id = t.create_vault(&alice).await;
+    let rotation_id = opened(&t, &alice, &vault_id).await;
+    let sized = |id: &str, expected: Option<i64>, len: usize| {
+        let mut op = put_op(id, "entry", expected);
+        op["data"] = json!(envelope(len));
+        op
+    };
+    let x = new_uuid();
+    let response = t
+        .batch(&alice, &vault_id, vec![sized(&x, None, 1500)])
+        .await;
+    assert_eq!(response.status, StatusCode::OK, "{}", response.text());
+    let grown = response.json()["results"][0]["revision"].as_i64().unwrap();
+    // A copy of the same size costs nothing while the object is that large.
+    let copy = reencrypted(&[json!({ "id": x, "type": "entry" })], 1500);
+    let response = t.call(upload(&alice, &vault_id, &rotation_id, &copy)).await;
+    assert_eq!(
+        response.status,
+        StatusCode::NO_CONTENT,
+        "{}",
+        response.text()
+    );
+    // Shrinking always works; the staged copy now exceeds the object it
+    // replaces by 1400 bytes: 900 + 100 + 1400 = 2400 are used.
+    let response = t
+        .batch(&alice, &vault_id, vec![sized(&x, Some(grown), 100)])
+        .await;
+    assert_eq!(response.status, StatusCode::OK, "{}", response.text());
+    let response = t
+        .batch(&alice, &vault_id, vec![sized(&new_uuid(), None, 700)])
+        .await;
+    assert_eq!(response.code(), "quota_exceeded");
+    let response = t
+        .batch(&alice, &vault_id, vec![sized(&new_uuid(), None, 600)])
+        .await;
+    assert_eq!(response.status, StatusCode::OK, "{}", response.text());
+    // Without the open rotation only the live objects count.
+    t.advance(Duration::minutes(61));
+    let alice = t.login(&alice).await;
+    let response = t
+        .batch(&alice, &vault_id, vec![sized(&new_uuid(), None, 1400)])
+        .await;
+    assert_eq!(response.status, StatusCode::OK, "{}", response.text());
+}
+
+#[tokio::test]
 async fn oversized_drop_tombstones_count_at_commit() {
     let t = TestApp::with_config("[limits]\nuser_quota_bytes = 1000\n").await;
     let alice = t.register("alice@example.com").await;
