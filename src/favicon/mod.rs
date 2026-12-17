@@ -1,6 +1,7 @@
 //! SSRF-protected favicon proxy: fetches the page of an origin,
-//! picks icon candidates and returns the first decodable one as a 64 × 64
-//! PNG. Neither URL nor host is ever logged; failures carry no URL.
+//! picks icon candidates and returns the first decodable one that is about
+//! square (else the first decodable one) as a 64 × 64 PNG. Neither URL nor
+//! host is ever logged; failures carry no URL.
 
 pub mod fetch;
 pub mod html;
@@ -144,6 +145,8 @@ impl Favicons {
                 urls
             }
         };
+        // A wide image (a logo named as icon) only if nothing square comes.
+        let mut fallback = None;
         for url in candidates.into_iter().take(MAX_IMAGES) {
             let Ok(image) = fetch::get(
                 &self.client,
@@ -158,11 +161,15 @@ impl Favicons {
                 continue;
             };
             let body = image.body;
-            if let Some(png) = blocking(move || image::icon(&body)).await.flatten() {
-                return Some(png);
+            match blocking(move || image::icon(&body)).await.flatten() {
+                Some(icon) if icon.square => return Some(icon.png),
+                Some(icon) => {
+                    fallback.get_or_insert(icon.png);
+                }
+                None => {}
             }
         }
-        None
+        fallback
     }
 }
 

@@ -321,6 +321,50 @@ async fn picks_the_candidate_closest_to_64_pixels() {
 }
 
 #[tokio::test]
+async fn prefers_a_square_icon_to_a_logo_named_as_apple_touch_icon() {
+    // Shop systems often name their wide logo as apple-touch-icon and the
+    // real icon without sizes.
+    let w = World::new().await;
+    w.route(
+        "site.test/",
+        Reply::Html(
+            r#"<!doctype html><html><head>
+            <link rel="icon" href="/favicon.png">
+            <link rel="apple-touch-icon" href="/logo.png">
+            </head></html>"#
+                .into(),
+        ),
+    );
+    w.route(
+        "site.test/logo.png",
+        Reply::Body("image/png", png(221, 40, RED)),
+    );
+    w.route(
+        "site.test/favicon.png",
+        Reply::Body("image/png", png(196, 196, BLUE)),
+    );
+    assert_eq!(centre(&w.fetch("http://site.test").await), BLUE);
+    assert_eq!(
+        w.hits(),
+        ["site.test/", "site.test/logo.png", "site.test/favicon.png"]
+    );
+
+    // Without anything square, the logo is still better than nothing.
+    w.reset();
+    w.route(
+        "site.test/",
+        Reply::Html(
+            r#"<html><head><link rel="apple-touch-icon" href="/logo.png"></head></html>"#.into(),
+        ),
+    );
+    w.route(
+        "site.test/logo.png",
+        Reply::Body("image/png", png(720, 153, GREEN)),
+    );
+    assert_eq!(centre(&w.fetch("http://site.test").await), GREEN);
+}
+
+#[tokio::test]
 async fn falls_back_to_favicon_ico_without_a_usable_page() {
     let w = World::new().await;
     for page in [

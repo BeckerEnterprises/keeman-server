@@ -46,6 +46,10 @@ The migration `0007_freshness.sql` adds the tables `vault_freshness` and `user_f
 - Once a vault has a manifest root, every batch must write it, otherwise `422 manifest_required` (stored for the idempotency key). An outdated client can then no longer change objects behind the manifest.
 - `GET /v1/config` reports `features.manifest`.
 
+### Fixed
+
+- The favicon proxy took a site's logo instead of its icon when the page named the logo as `apple-touch-icon` (common in shop systems) and the icon without sizes. It now prefers the first image that is about square (the longer side at most 5/4 of the shorter); a wide image is taken only if no square one comes among the images it fetches.
+
 ## [0.1.1] - 2026-10-26
 
 Security release after a code review and a whitebox security audit of 0.1.0. KeeMan is still in early development: do not use it with real passwords yet.

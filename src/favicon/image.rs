@@ -13,6 +13,21 @@ const MAX_SIDE: u32 = 1024;
 /// Generous for a 1024 × 1024 RGBA image and the decoder's buffers.
 const MAX_ALLOC: u64 = 16 * 1024 * 1024;
 
+/// A re-encoded icon and whether its source was about square.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Icon {
+    pub png: Vec<u8>,
+    /// The longer side is at most 5/4 of the shorter: an icon. A logo that
+    /// a page names as icon is wider.
+    pub square: bool,
+}
+
+/// Whether an image is about square (5:4 at most).
+pub fn is_square(width: u32, height: u32) -> bool {
+    let (long, short) = (width.max(height), width.min(height));
+    u64::from(long) * 4 <= u64::from(short) * 5
+}
+
 /// Size of the scaled image inside the 64 × 64 square: fitted with its
 /// aspect ratio; smaller images only grow by a whole factor.
 pub fn fit(width: u32, height: u32) -> (u32, u32) {
@@ -56,8 +71,9 @@ fn decode(bytes: &[u8]) -> Option<RgbaImage> {
 
 /// The icon as a 64 × 64 PNG with a transparent border, or `None` if the
 /// bytes are no allowed image.
-pub fn icon(bytes: &[u8]) -> Option<Vec<u8>> {
+pub fn icon(bytes: &[u8]) -> Option<Icon> {
     let image = decode(bytes)?;
+    let square = is_square(image.width(), image.height());
     let (width, height) = fit(image.width(), image.height());
     let filter = if width >= image.width() {
         FilterType::Nearest
@@ -76,7 +92,7 @@ pub fn icon(bytes: &[u8]) -> Option<Vec<u8>> {
     PngEncoder::new(&mut png)
         .write_image(canvas.as_raw(), SIZE, SIZE, ExtendedColorType::Rgba8)
         .ok()?;
-    Some(png)
+    Some(Icon { png, square })
 }
 
 #[cfg(test)]
@@ -132,7 +148,7 @@ mod tests {
 
     #[test]
     fn small_icons_grow_without_smoothing() {
-        let out = decoded(&icon(&png(&checkerboard(16, 16))).unwrap());
+        let out = decoded(&icon(&png(&checkerboard(16, 16))).unwrap().png);
         assert_eq!(out.dimensions(), (64, 64));
         for y in 0..64 {
             for x in 0..64 {
@@ -148,14 +164,17 @@ mod tests {
 
     #[test]
     fn keeps_a_transparent_border() {
-        let out = decoded(&icon(&png(&checkerboard(48, 48))).unwrap());
+        let out = decoded(&icon(&png(&checkerboard(48, 48))).unwrap().png);
         assert_eq!(out.get_pixel(7, 7)[3], 0);
         assert_eq!(*out.get_pixel(8, 8), Rgba([255, 0, 0, 255]));
         assert_eq!(*out.get_pixel(55, 55), Rgba([255, 0, 0, 255]));
         assert_eq!(out.get_pixel(56, 56)[3], 0);
 
-        let wide =
-            decoded(&icon(&png(&RgbaImage::from_pixel(512, 256, Rgba([9, 9, 9, 255])))).unwrap());
+        let wide = decoded(
+            &icon(&png(&RgbaImage::from_pixel(512, 256, Rgba([9, 9, 9, 255]))))
+                .unwrap()
+                .png,
+        );
         assert_eq!(wide.get_pixel(32, 15)[3], 0);
         assert_eq!(wide.get_pixel(32, 16)[3], 255);
         assert_eq!(wide.get_pixel(32, 47)[3], 255);
@@ -208,7 +227,7 @@ mod tests {
             ("gif", gif),
             ("webp", webp),
         ] {
-            let out = decoded(&icon(&bytes).unwrap_or_else(|| panic!("{name}")));
+            let out = decoded(&icon(&bytes).unwrap_or_else(|| panic!("{name}")).png);
             assert_eq!(out.dimensions(), (64, 64), "{name}");
             let pixel = out.get_pixel(32, 32);
             assert!(
@@ -243,9 +262,22 @@ mod tests {
 
     #[test]
     fn the_output_is_a_64_pixel_png() {
-        let out = icon(&png(&checkerboard(100, 50))).unwrap();
+        let out = icon(&png(&checkerboard(100, 50))).unwrap().png;
         assert_eq!(&out[..8], b"\x89PNG\r\n\x1a\n");
         assert_eq!(&out[12..16], b"IHDR");
         assert_eq!(&out[16..24], &[0, 0, 0, 64, 0, 0, 0, 64]);
+    }
+
+    #[test]
+    fn tells_icons_from_logos() {
+        assert!(is_square(16, 16));
+        assert!(is_square(196, 196));
+        assert!(is_square(80, 64));
+        assert!(is_square(64, 80));
+        assert!(!is_square(81, 64));
+        assert!(!is_square(221, 40));
+        assert!(!is_square(720, 153));
+        assert!(icon(&png(&checkerboard(32, 32))).unwrap().square);
+        assert!(!icon(&png(&checkerboard(221, 40))).unwrap().square);
     }
 }
