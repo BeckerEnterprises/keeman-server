@@ -1,6 +1,7 @@
 //! SSRF-protected favicon proxy: fetches the page of an origin,
-//! picks icon candidates and returns the first decodable one that is about
-//! square (else the first decodable one) as a 64 × 64 PNG. Neither URL nor
+//! picks icon candidates, ending with `/favicon.ico`, and returns the first
+//! decodable one that is about square (else the first decodable one) as a
+//! 64 × 64 PNG. Neither URL nor
 //! host is ever logged; failures carry no URL.
 
 pub mod fetch;
@@ -27,7 +28,8 @@ const HTML_ACCEPT: &str = "text/html,application/xhtml+xml";
 const IMAGE_ACCEPT: &str = "image/*";
 const HTML_LIMIT: usize = 512 * 1024;
 const IMAGE_LIMIT: usize = 256 * 1024;
-/// Image fetches per request.
+/// Image fetches per request from the page's links; `/favicon.ico` is
+/// tried after them in any case.
 pub const MAX_IMAGES: usize = 4;
 
 #[derive(Debug, Clone, Copy)]
@@ -145,9 +147,12 @@ impl Favicons {
                 urls
             }
         };
+        // `/favicon.ico` is always the last try, also after four links.
+        let mut urls: Vec<Url> = candidates.into_iter().take(MAX_IMAGES).collect();
+        html::with_fallback(&mut urls, &root);
         // A wide image (a logo named as icon) only if nothing square comes.
         let mut fallback = None;
-        for url in candidates.into_iter().take(MAX_IMAGES) {
+        for url in urls {
             let Ok(image) = fetch::get(
                 &self.client,
                 &*self.policy,

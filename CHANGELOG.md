@@ -49,6 +49,7 @@ The migration `0007_freshness.sql` adds the tables `vault_freshness` and `user_f
 ### Fixed
 
 - The favicon proxy took a site's logo instead of its icon when the page named the logo as `apple-touch-icon` (common in shop systems) and the icon without sizes. It now prefers the first image that is about square (the longer side at most 5/4 of the shorter); a wide image is taken only if no square one comes among the images it fetches.
+- The favicon proxy tried `/favicon.ico` only when the page linked fewer than four icons. It now tries `/favicon.ico` last in any case, after at most four linked images, so a page whose linked icons all fail still gets its `/favicon.ico`.
 
 ## [0.1.1] - 2026-10-26
 

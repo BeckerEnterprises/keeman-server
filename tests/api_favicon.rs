@@ -389,7 +389,7 @@ async fn falls_back_to_favicon_ico_without_a_usable_page() {
 }
 
 #[tokio::test]
-async fn skips_unusable_candidates_and_fetches_at_most_four_images() {
+async fn skips_unusable_candidates_and_tries_favicon_ico_after_four_images() {
     let w = World::new().await;
     let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"/>"#.to_vec();
     let links = ["a", "b", "c", "d", "e"]
@@ -411,10 +411,11 @@ async fn skips_unusable_candidates_and_fetches_at_most_four_images() {
             Reply::Body("image/x-icon", ico(RED)),
         );
     };
-    // d is missing, e would be fine: four failed image fetches end the search.
+    // d is missing, e would be fine: after four links only /favicon.ico
+    // is still tried.
     routes(&w);
     w.route("site.test/e.png", image_reply(GREEN));
-    assert_not_found(&w.fetch("http://site.test/").await);
+    assert_eq!(centre(&w.fetch("http://site.test/").await), RED);
     assert_eq!(
         w.hits(),
         [
@@ -423,8 +424,17 @@ async fn skips_unusable_candidates_and_fetches_at_most_four_images() {
             "site.test/b.png",
             "site.test/c.png",
             "site.test/d.png",
+            "site.test/favicon.ico",
         ]
     );
+
+    // Without /favicon.ico either, nothing is found.
+    w.reset();
+    routes(&w);
+    w.route("site.test/favicon.ico", Reply::Status(404));
+    w.route("site.test/e.png", image_reply(GREEN));
+    assert_not_found(&w.fetch("http://site.test/").await);
+    assert_eq!(w.hits().len(), 6);
 
     w.reset();
     routes(&w);
